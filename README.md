@@ -38,7 +38,9 @@ To install as an agent skill, place the repository under your agent's skills dir
 
 ## macOS menu bar app
 
-The optional native app puts **VPN** in the menu bar. Choose development or audit to open its connection command in Apple Terminal. Passwords and OTP stay in Terminal.
+The optional native app puts **VPN** in the menu bar. Choose development or audit to open its connection command in Apple Terminal. Passwords and OTP stay in Terminal. The VPN window closes automatically after a verified daemon connection, including when that environment is already connected as a daemon. A failed connection or a legacy foreground tunnel leaves the window open with its message. Your regular Terminal profiles keep their existing settings.
+
+The menu bar app requires macOS 13 or newer. Building it requires Xcode Command Line Tools.
 
 ```bash
 # Requires Xcode Command Line Tools (xcode-select --install)

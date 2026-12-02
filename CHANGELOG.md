@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-02
 
+- Close the macOS menu bar app's VPN Terminal window automatically after a verified daemon connection. Keep the window open for errors and legacy foreground connections.
 - Show verified VPN connection state and development/audit environment in the menu bar.
 - Add persistent per-state colors, environment-name visibility, refresh intervals, and reset settings.
 - Show failed or timed-out status checks explicitly rather than preserving stale connected status.

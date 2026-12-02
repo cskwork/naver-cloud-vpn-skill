@@ -5,11 +5,11 @@ enum VPNEnvironment: String, CaseIterable {
     var title: String { self == .dev ? "개발 VPN 연결…" : "심사 VPN 연결…" }
     var commandURL: URL {
         Bundle.main.resourceURL!
-            .appendingPathComponent("vpn/\(rawValue).command")
+            .appendingPathComponent("vpn/\(rawValue)-menu.command")
     }
 }
 
-func openTerminal(_ command: URL, completion: @escaping (Error?) -> Void) {
+func openTerminal(_ command: URL, closeOnConnect: Bool = false, completion: @escaping (Error?) -> Void) {
     guard FileManager.default.isExecutableFile(atPath: command.path) else {
         completion(NSError(domain: "VPNMenu", code: 1, userInfo: [
             NSLocalizedDescriptionKey: "VPN 실행 파일을 찾을 수 없습니다: \(command.path)"
@@ -22,10 +22,43 @@ func openTerminal(_ command: URL, completion: @escaping (Error?) -> Void) {
         ]))
         return
     }
+    let launcher: URL
+    do {
+        launcher = closeOnConnect ? try oneTimeLauncher(for: command) : command
+    } catch {
+        completion(error)
+        return
+    }
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.activates = true
-    NSWorkspace.shared.open([command], withApplicationAt: terminal, configuration: configuration) { _, error in
+    NSWorkspace.shared.open([launcher], withApplicationAt: terminal, configuration: configuration) { _, error in
+        if closeOnConnect && error != nil {
+            try? FileManager.default.removeItem(at: launcher.deletingLastPathComponent())
+        }
         DispatchQueue.main.async { completion(error) }
+    }
+}
+
+private func oneTimeLauncher(for command: URL) throws -> URL {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent("aidt-vpn-\(UUID().uuidString)", isDirectory: true)
+    try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    let launcher = directory.appendingPathComponent(command.lastPathComponent)
+    let path = "'" + command.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    let script = """
+    #!/bin/zsh
+    launcher=${0:A}
+    /bin/rm -f -- "$launcher"
+    /bin/rmdir -- "${launcher:h}" 2>/dev/null
+    exec /bin/zsh \(path) --close-on-connect
+    """
+    do {
+        try Data(script.utf8).write(to: launcher, options: .atomic)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: launcher.path)
+        return launcher
+    } catch {
+        try? files.removeItem(at: directory)
+        throw error
     }
 }
 
@@ -153,9 +186,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("Menu rendering (4 states), preferences, bundled commands: \(valid ? "PASS" : "FAIL")")
             exit(valid ? 0 : 1)
         }
-        if let index = CommandLine.arguments.firstIndex(of: "--check-terminal"),
+        if let index = CommandLine.arguments.firstIndex(where: { $0 == "--check-terminal" || $0 == "--check-menu-terminal" }),
            CommandLine.arguments.count > index + 1 {
-            openTerminal(URL(fileURLWithPath: CommandLine.arguments[index + 1])) { error in
+            let closeOnConnect = CommandLine.arguments[index] == "--check-menu-terminal"
+            openTerminal(URL(fileURLWithPath: CommandLine.arguments[index + 1]), closeOnConnect: closeOnConnect) { error in
                 print(error?.localizedDescription ?? "Terminal dispatch PASS")
                 exit(error == nil ? 0 : 1)
             }
@@ -300,7 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !launching, let name = sender.representedObject as? String,
               let environment = VPNEnvironment(rawValue: name) else { return }
         launching = true
-        openTerminal(environment.commandURL) { [weak self] error in
+        openTerminal(environment.commandURL, closeOnConnect: true) { [weak self] error in
             self?.launching = false
             if let error {
                 NSApplication.shared.activate(ignoringOtherApps: true)

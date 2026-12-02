@@ -492,6 +492,7 @@ def main(argv: list[str] | None = None) -> int:
     modes.add_argument("--setup", action="store_true", help="save ID/password locally; no authentication")
     modes.add_argument("--disconnect", action="store_true", help="gracefully stop the verified dev/audit tunnel")
     modes.add_argument("--reconnect", action="store_true", help="explicitly reconnect, migrating a foreground tunnel")
+    modes.add_argument("--require-daemon", action="store_true", help="succeed only for a verified daemon connection")
     args = parser.parse_args(argv)
     if args.status:
         return status()
@@ -530,8 +531,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise vpn.RuntimeSafetyError("selected VPN is not CONNECTED; use --reconnect to retry")
             if active[0].mode == "foreground":
                 print("CONNECTED foreground: keep its Terminal open; use --reconnect to migrate to daemon")
-            else:
-                print(f"CONNECTED {args.environment} daemon")
+                return 1 if args.require_daemon else 0
+            print(f"CONNECTED {args.environment} daemon")
             return 0
         require_terminal()
         environment = args.environment
