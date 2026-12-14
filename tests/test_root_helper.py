@@ -157,5 +157,26 @@ class RootHelperTests(unittest.TestCase):
         self.assertTrue(other.exists())
 
 
+class ProtectedPathTests(unittest.TestCase):
+    """protected() walks to / and must report the checked path itself, not the root directory."""
+
+    def tree(self, **overrides):
+        entries = {"/": (stat.S_IFDIR | 0o755, 0), "/usr": (stat.S_IFDIR | 0o755, 0),
+                   "/usr/bin": (stat.S_IFDIR | 0o755, 0), "/usr/bin/openvpn": (stat.S_IFREG | 0o755, 0)}
+        entries.update(overrides)
+        return lambda path: os.stat_result((entries[path][0], 0, 0, 1, entries[path][1], 0, 0, 0, 0, 0))
+
+    def test_returns_metadata_of_the_checked_file(self):
+        with mock.patch.object(helper.os, "lstat", self.tree()):
+            self.assertTrue(stat.S_ISREG(helper.protected("/usr/bin/openvpn").st_mode))
+
+    def test_refuses_symlink_user_owner_or_writable_parent(self):
+        for override in ({"/usr/bin/openvpn": (stat.S_IFLNK | 0o755, 0)},
+                         {"/usr/bin/openvpn": (stat.S_IFREG | 0o755, 501)},
+                         {"/usr/bin": (stat.S_IFDIR | 0o775, 0)}):
+            with mock.patch.object(helper.os, "lstat", self.tree(**override)), self.assertRaises(helper.Refused):
+                helper.protected("/usr/bin/openvpn")
+
+
 if __name__ == "__main__":
     unittest.main()
