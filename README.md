@@ -6,7 +6,7 @@ Connect or switch existing NAVER Cloud SSL VPN profiles on macOS from Terminal. 
 
 - macOS, Python 3.10 or newer, and the installed, signed NAVER Cloud SSL VPN app.
 - Existing VPN profiles and valid credentials. The convenience wrapper defaults to dev `vpn2361` and audit `vpn2203`; production is excluded.
-- Terminal access for the initial ID/password setup, sudo authorization, and OTP. There are no pip dependencies, sudoers changes, or services installed at boot. Touch ID for sudo is optional (see below).
+- Terminal access for the initial ID/password setup, sudo authorization, and OTP. There are no pip dependencies or services installed at boot. Two optional steps remove typing: a root launcher that needs no Mac password, and SMS OTP auto-fill (see below).
 
 The bundled app version 1.1.3 and OpenVPN 2.5.7 informed this implementation. Other app versions must pass the same signature, signer, profile, and protocol checks.
 
@@ -59,6 +59,33 @@ Under **표시 설정**, choose each state's color from six colors, toggle envir
 Quitting the app does not disconnect the VPN. Login auto-start is optional through macOS System Settings → General → Login Items. Hold Command and drag the menu bar item to reposition it.
 
 Build validation checks the bundle signature, four status renderings, preference persistence/reset, and bundled command paths. Run `zsh app/test.sh` for status-decoding and probe tests. Run `"build/AIDT VPN.app/Contents/MacOS/AIDTVPN" --check-live` to check the actual read-only status path. To check real Terminal dispatch without switching VPN, run `"build/AIDT VPN.app/Contents/MacOS/AIDTVPN" --check-terminal /absolute/path/to/safe.command` with a harmless executable script. A successful dispatch is not VPN connection proof.
+
+## Optional: no Mac password (root launcher)
+
+`root/install.sh` installs a small root launcher and one sudoers rule, so connecting and switching never ask for the Mac password:
+
+```bash
+sudo bash root/install.sh      # rerun after a NAVER Cloud SSL VPN app or profile update
+sudo bash root/uninstall.sh    # disconnect first; then the Mac password is asked again
+```
+
+- The NAVER app bundle is user-writable, so the launcher never runs it. Install copies OpenVPN and its five libraries into root-owned `/usr/local/libexec/aidt-vpn/bin`, then checks each copy's NAVER code signature (team `RX8JGWX6RU`) before and at every start.
+- The sudoers rule (`/etc/sudoers.d/aidt-vpn`) allows only `/usr/local/libexec/aidt-vpn/aidt-vpn-root`, without a password, for the installing account. The launcher runs under macOS system Python in isolated mode.
+- Install also pins the dev (`vpn2361`) and audit (`vpn2203`) profiles root-owned under `/usr/local/libexec/aidt-vpn/profiles`, after an allowlist check that reads lines and the `<ca>` block the way OpenVPN does. One NAVER Cloud remote is required; plugins, scripts, file-path options, other devices, and other management ports are refused.
+- At start the launcher takes only the environment name and, on stdin, the VPN ID and OTP. It writes root-owned copies under `/usr/local/libexec/aidt-vpn/run` and starts OpenVPN as a daemon. It runs one such daemon at a time.
+- Install points the launcher at the resolved, root-owned system Python, and refuses a user-writable one such as a drag-installed Xcode.
+- When NAVER sends a profile that differs from the pinned one, the wrapper warns and still uses the pinned profile. Rerun install if the connection then fails.
+- The wrapper uses the launcher only when `sudo -n aidt-vpn-root check` passes; otherwise it keeps the sudo prompt.
+- Residual risk: install trusts the NAVER-signed (team `RX8JGWX6RU`) OpenVPN files in the app bundle and the two profiles as they are at install time, since both are user-writable until copied. Install prints each pinned remote and CA SHA-256 fingerprint; check them, and install only from an app you trust.
+- If a launcher VPN is running but its record is lost, `vpn` refuses to touch it and prints the stop command (`signal SIGTERM` on management port 7501).
+
+## Optional: SMS OTP auto-fill
+
+For the dev/audit wrapper (`scripts/vpn.py`): with iPhone Text Message Forwarding on, the NAVER VPN SMS also arrives in Messages on the Mac. Give Terminal **Full Disk Access** (System Settings → Privacy & Security → Full Disk Access) so the wrapper can read `~/Library/Messages/chat.db`:
+
+- After the OTP request, it waits up to 90 seconds for a message received after that request that contains `VPN` and a 6-digit code, and fills that code. It never prints message text.
+- You can still type the OTP and press Enter while it waits. Without Full Disk Access, or when no SMS arrives, it asks for the OTP as before.
+- Full Disk Access applies to everything run in Terminal, not only this wrapper.
 
 ## Optional: Touch ID for sudo
 

@@ -194,19 +194,26 @@ def argument(arguments: str, option: str) -> str:
     return matches[0]
 
 
+def openvpn_executables() -> tuple[str, str]:
+    return str(vpn.OPENVPN), str(vpn.ROOT_OPENVPN)
+
+
 def processes(state: Connection | None = None) -> list[Connection]:
     active = []
     for line in capture(["/bin/ps", "-axo", "pid=,comm="]).splitlines():
         fields = line.strip().split(None, 1)
-        if len(fields) != 2 or fields[1] != str(vpn.OPENVPN):
+        if len(fields) != 2 or fields[1] not in openvpn_executables():
             continue
+        executable = fields[1]
+        root_copy = executable == str(vpn.ROOT_OPENVPN)
+        runtime = vpn.ROOT_RUN_DIR if root_copy else vpn.RUNTIME_DIR
         pid = int(fields[0])
         arguments = capture(["/bin/ps", "-p", str(pid), "-o", "args="])
         if not arguments:
             continue
-        if not arguments.startswith(str(vpn.OPENVPN) + " "):
+        if not arguments.startswith(executable + " "):
             raise vpn.RuntimeSafetyError("OpenVPN executable identity is ambiguous")
-        options = arguments[len(str(vpn.OPENVPN)) + 1:]
+        options = arguments[len(executable) + 1:]
         flags = re.findall(r"(?:^| )(--[A-Za-z][A-Za-z-]*)", options)
         daemon = flags == ["--config", "--auth-user-pass", "--daemon", "--log"]
         if flags != ["--config", "--auth-user-pass"] and not daemon:
@@ -218,21 +225,25 @@ def processes(state: Connection | None = None) -> list[Connection]:
             continue
         environments = [name for name, stem in PROFILES.items()
                         if config == str(vpn.PROFILES_DIR / f"{stem}.ovpn")]
-        if len(environments) == 1 and auth == str(APP_AUTH_FILE) and not daemon:
+        if len(environments) == 1 and auth == str(APP_AUTH_FILE) and not daemon and not root_copy:
             active.append(Connection(pid, environments[0], started, config, auth, False))
         elif (state is not None and ((pid == state.pid and started == state.started)
               or (state.pid == 0 and state.started == "pending" and state.mode == "daemon"))
               and config == state.config and auth == state.auth
-              and (state.mode == "daemon") == daemon
+              and (state.mode == "daemon") == daemon and (daemon or not root_copy)
               and (not daemon or (argument(options, "--log") == state.log
                    and re.search(r"(?:^| )--daemon --log ", options)
-                   and Path(state.log).parent == vpn.RUNTIME_DIR
+                   and Path(state.log).parent == runtime
                    and re.fullmatch(r"daemon-[A-Za-z0-9_-]+\.log", Path(state.log).name)))
-              and Path(config).parent == vpn.RUNTIME_DIR
+              and Path(config).parent == runtime
               and re.fullmatch(r"profile-[A-Za-z0-9_-]+\.ovpn", Path(config).name)
-              and Path(auth).parent == vpn.RUNTIME_DIR
+              and Path(auth).parent == runtime
               and re.fullmatch(r"auth-[A-Za-z0-9_-]+\.txt", Path(auth).name)):
             active.append(replace(state, pid=pid, started=started))
+        elif root_copy:
+            raise vpn.RuntimeSafetyError(
+                "a root-launcher VPN without a matching record is active; stop it with "
+                "printf 'signal SIGTERM\\r\\n' | nc 127.0.0.1 7501, then retry")
         else:
             raise vpn.RuntimeSafetyError("production or unknown OpenVPN is active; no changes made")
     if len(active) > 1:
@@ -265,13 +276,13 @@ def record_connection(environment: str, config: Path, *, log: Path | None = None
     matches = []
     for line in capture(["/bin/ps", "-axo", "pid=,comm="]).splitlines():
         fields = line.strip().split(None, 1)
-        if len(fields) != 2 or fields[1] != str(vpn.OPENVPN):
+        if len(fields) != 2 or fields[1] not in openvpn_executables():
             continue
         pid = int(fields[0])
         arguments = capture(["/bin/ps", "-p", str(pid), "-o", "args="])
-        if not arguments.startswith(str(vpn.OPENVPN) + " "):
+        if not arguments.startswith(fields[1] + " "):
             continue
-        options = arguments[len(str(vpn.OPENVPN)) + 1:]
+        options = arguments[len(fields[1]) + 1:]
         if argument(options, "--config") == str(config):
             auth = argument(options, "--auth-user-pass")
             matches.append(Connection(pid, environment,
@@ -387,6 +398,8 @@ def backup_app_auth_file() -> None:
 
 def authorize_sudo() -> None:
     require_terminal()
+    if vpn.root_helper_ready():
+        return  # root/install.sh: the launcher needs no Mac password.
     if not vpn.sudo_ready():
         print("Mac 관리자 권한 확인: 다음 Password에는 VPN 비밀번호가 아닌 Mac 로그인 비밀번호를 입력하세요.", flush=True)
         result = subprocess.run(["/usr/bin/sudo", "-v"], check=False)
@@ -413,8 +426,33 @@ def stop_connection(connection: Connection, control: ManagementControl) -> None:
     raise vpn.RuntimeSafetyError("OpenVPN did not stop within 10 seconds; no force kill was attempted")
 
 
+ROOT_FILE_PATTERNS = (r"profile-([A-Za-z0-9_-]{8,64})\.ovpn", r"auth-([A-Za-z0-9_-]{8,64})\.txt",
+                      r"daemon-([A-Za-z0-9_-]{8,64})\.log")
+
+
+def root_token(*values: str | None) -> str | None:
+    """The one launcher token shared by root-owned daemon files, or None for user-owned files."""
+    paths = [Path(value) for value in values if isinstance(value, str)]
+    if not any(path.parent == vpn.ROOT_RUN_DIR for path in paths):
+        return None
+    tokens = {match.group(1) for path, pattern in zip(paths, ROOT_FILE_PATTERNS)
+              if path.parent == vpn.ROOT_RUN_DIR and (match := re.fullmatch(pattern, path.name))}
+    if len(paths) != 3 or len(tokens) != 1 or any(path.parent != vpn.ROOT_RUN_DIR for path in paths):
+        raise vpn.RuntimeSafetyError("root daemon cleanup path was not approved")
+    return tokens.pop()
+
+
 def cleanup_connection(connection: Connection) -> None:
-    if connection.managed and connection.mode == "daemon":
+    token = (root_token(connection.config, connection.auth, connection.log)
+             if connection.managed and connection.mode == "daemon" else None)
+    if token is not None:
+        try:
+            vpn.root_helper("cleanup", token)
+        except vpn.RuntimeSafetyError:
+            # Root-only leftovers must not block every later connect behind a stale record.
+            print("WARNING: root-owned VPN files were not removed; rerun sudo bash root/install.sh",
+                  file=sys.stderr)
+    elif connection.managed and connection.mode == "daemon":
         for value, pattern in ((connection.config, r"profile-[A-Za-z0-9_-]+\.ovpn"),
                                (connection.auth, r"auth-[A-Za-z0-9_-]+\.txt"),
                                (connection.log, r"daemon-[A-Za-z0-9_-]+\.log")):

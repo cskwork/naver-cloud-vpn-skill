@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+from dataclasses import replace
 import importlib.util
 import io
 import json
@@ -29,6 +30,8 @@ class SwitchTests(unittest.TestCase):
         self.patches = [
             mock.patch.object(switch, "CONFIG_DIR", self.root / "config"),
             mock.patch.object(switch, "STATE_FILE", self.root / "config/connection.json"),
+            mock.patch.object(vpn, "root_helper_ready", return_value=False),
+            mock.patch.object(vpn_daemon.sms_otp, "CHAT_DB", self.root / "missing-chat.db"),
         ]
         for patch in self.patches:
             patch.start()
@@ -463,7 +466,7 @@ class SwitchTests(unittest.TestCase):
              mock.patch.object(switch, "authorize_sudo", side_effect=lambda: events.append("sudo")), \
              mock.patch.object(vpn, "authenticate", side_effect=authenticate), \
              mock.patch.object(vpn, "collect_metadata", return_value=object()), \
-             mock.patch.object(vpn_daemon.getpass, "getpass", side_effect=read_otp), \
+             mock.patch.object(vpn_daemon.sms_otp, "read_or_prompt", side_effect=read_otp), \
              mock.patch.object(switch, "stop_connection", side_effect=lambda *_: events.append("stop")), \
              mock.patch.object(vpn, "management_port_open", return_value=False), \
              mock.patch.object(switch, "backup_app_auth_file"), \
@@ -520,6 +523,61 @@ class SwitchTests(unittest.TestCase):
              contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(switch.main(["dev"]), 1)
         self.assertEqual(switch.load_state(), owned)
+
+    def root_copy(self, config, auth, log, *, daemon=True):
+        executable = str(vpn.ROOT_OPENVPN)
+        tail = " --daemon --log " + log if daemon else ""
+        def capture(arguments):
+            if arguments[1] == "-axo":
+                return f"47420 {executable}"
+            if arguments[-1] == "args=":
+                return f"{executable} --config {config} --auth-user-pass {auth}{tail}"
+            if arguments[-1] == "lstart=":
+                return "Mon Oct 12 10:00:00 2026"
+            raise AssertionError(arguments)
+        return mock.patch.object(switch, "capture", side_effect=capture)
+
+    def root_files(self, directory, token="0123456789abcdef01234567"):
+        return (str(directory / f"profile-{token}.ovpn"), str(directory / f"auth-{token}.txt"),
+                str(directory / f"daemon-{token}.log"))
+
+    def test_root_launcher_daemon_is_owned_only_with_its_root_run_files(self):
+        config, auth, log = self.root_files(vpn.ROOT_RUN_DIR)
+        state = switch.Connection(47420, "dev", "Mon Oct 12 10:00:00 2026", config, auth, True, "daemon", log)
+        with self.root_copy(config, auth, log):
+            self.assertEqual(switch.processes(state), [state])
+        user_config, user_auth, user_log = self.root_files(vpn.RUNTIME_DIR)
+        user_state = replace(state, config=user_config, auth=user_auth, log=user_log)
+        with self.root_copy(user_config, user_auth, user_log), self.assertRaises(vpn.RuntimeSafetyError):
+            switch.processes(user_state)
+        with self.root_copy(config, auth, log, daemon=False), self.assertRaises(vpn.RuntimeSafetyError):
+            switch.processes(replace(state, mode="foreground"))
+        with self.root_copy(config, auth, log), self.assertRaisesRegex(vpn.RuntimeSafetyError, "signal SIGTERM"):
+            switch.processes(None)  # Lost record: refuse, and say how to stop it.
+
+    def test_root_launcher_files_are_cleaned_through_the_launcher_only(self):
+        config, auth, log = self.root_files(vpn.ROOT_RUN_DIR)
+        state = switch.Connection(47420, "dev", "date", config, auth, True, "daemon", log)
+        switch.save_state(state)
+        with mock.patch.object(vpn, "root_helper") as launcher:
+            switch.cleanup_connection(state)
+        launcher.assert_called_once_with("cleanup", "0123456789abcdef01234567")
+        self.assertIsNone(switch.load_state())
+        switch.save_state(state)
+        with mock.patch.object(vpn, "root_helper", side_effect=vpn.RuntimeSafetyError("refused")), \
+             contextlib.redirect_stderr(io.StringIO()):
+            switch.cleanup_connection(state)  # A refused launcher must not leave a stale record behind.
+        self.assertIsNone(switch.load_state())
+        mixed = replace(state, auth=self.root_files(vpn.RUNTIME_DIR)[1])
+        with mock.patch.object(vpn, "root_helper") as launcher, self.assertRaises(vpn.RuntimeSafetyError):
+            switch.cleanup_connection(mixed)
+        launcher.assert_not_called()
+
+    def test_installed_launcher_skips_the_mac_password(self):
+        with mock.patch.object(switch, "require_terminal"), \
+             mock.patch.object(vpn, "root_helper_ready", return_value=True), \
+             mock.patch.object(vpn, "sudo_ready", side_effect=AssertionError("asked for sudo")):
+            switch.authorize_sudo()
 
     def test_vanished_process_is_benign_but_other_inspection_errors_are_explicit(self):
         with mock.patch.object(subprocess, "run", return_value=mock.Mock(returncode=1, stdout="")), \

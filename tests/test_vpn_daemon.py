@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 from dataclasses import replace
 import io
+import json
 import os
 from pathlib import Path
 import signal
@@ -29,6 +30,8 @@ class DaemonTests(unittest.TestCase):
             mock.patch.object(core, "RUNTIME_DIR", self.root / "runtime"),
             mock.patch.object(manager, "CONFIG_DIR", self.root / "config"),
             mock.patch.object(manager, "STATE_FILE", self.root / "config/connection.json"),
+            mock.patch.object(core, "root_helper_ready", return_value=False),
+            mock.patch.object(daemon.sms_otp, "CHAT_DB", self.root / "missing-chat.db"),
         ):
             patch.start()
             self.addCleanup(patch.stop)
@@ -90,7 +93,7 @@ class DaemonTests(unittest.TestCase):
     def test_prepared_otp_skips_second_authentication(self):
         with self.launch() as (observed, _control, _stop), \
              mock.patch.object(core, "authenticate", side_effect=AssertionError("authenticated twice")), \
-             mock.patch.object(daemon.getpass, "getpass", side_effect=AssertionError("asked OTP twice")):
+             mock.patch.object(daemon.sms_otp, "read_or_prompt", side_effect=AssertionError("asked OTP twice")):
             self.assertEqual(daemon.connect_daemon("dev", self.credentials, self.profile, "1.1.3", manager,
                                                    (core.AuthResult(True), "123456")), 0)
         self.assertFalse(observed["auth"].exists())
@@ -267,6 +270,78 @@ class DaemonTests(unittest.TestCase):
              mock.patch.object(daemon, "connect_daemon", side_effect=connect) as start:
             self.assertEqual(manager.main(["dev"]), 0)
         start.assert_called_once()
+
+    def root_launch(self, *, exit_code=0):
+        run_dir = self.root / "root-run"
+        run_dir.mkdir(mode=0o700)
+        observed = {"stdin": io.BytesIO(), "stderr": io.StringIO()}
+        observed["stdin"].close = lambda: None
+        running = [exit_code == 0]
+        def popen(command, **kwargs):
+            observed["command"], observed["stdin_mode"] = command, kwargs["stdin"]
+            log = run_dir / f"daemon-{command[-1]}.log"
+            log.write_text("Initialization Sequence Completed\n")
+            log.chmod(0o600)
+            return mock.Mock(pid=12345, wait=mock.Mock(return_value=exit_code), stdin=observed["stdin"],
+                             poll=mock.Mock(return_value=exit_code))
+        def record(_environment, _config, **_kwargs):
+            if not running[0]:
+                raise core.RuntimeSafetyError("new OpenVPN process could not be identified")
+            owned = replace(manager.load_state(), pid=4321, started="Mon Oct 12 10:00:00 2026")
+            manager.save_state(owned)
+            return owned
+        control = mock.Mock()
+        control.connected.return_value = True
+        launcher = mock.Mock()
+        patches = contextlib.ExitStack()
+        for patch in (mock.patch.object(core, "root_helper_ready", return_value=True),
+                      mock.patch.object(core, "ROOT_RUN_DIR", run_dir),
+                      mock.patch.object(core, "root_helper", launcher),
+                      mock.patch.object(core, "authenticate", return_value=core.AuthResult(False)),
+                      mock.patch.object(core, "collect_metadata", return_value=object()),
+                      mock.patch.object(subprocess, "Popen", side_effect=popen),
+                      mock.patch.object(manager, "capture", return_value="launcher-start"),
+                      mock.patch.object(manager, "record_connection", side_effect=record),
+                      mock.patch.object(manager, "processes", side_effect=lambda state: [state] if running[0] else []),
+                      mock.patch.object(manager, "management_control", return_value=control),
+                      mock.patch.object(core, "ROOT_PROFILES_DIR", self.root / "pinned"),
+                      contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(observed["stderr"])):
+            patches.enter_context(patch)
+        return patches, observed, launcher, run_dir
+
+    def test_root_launcher_gets_secrets_on_stdin_and_removes_the_otp_copy(self):
+        patches, observed, launcher, run_dir = self.root_launch()
+        with patches:
+            self.assertEqual(daemon.connect_daemon("dev", self.credentials, self.profile, "1.1.3", manager), 0)
+        token = observed["command"][-1]
+        self.assertEqual(observed["command"], ["/usr/bin/sudo", "-n", str(core.ROOT_HELPER), "start", "dev", token])
+        self.assertIs(observed["stdin_mode"], subprocess.PIPE)
+        self.assertEqual(json.loads(observed["stdin"].getvalue()),
+                         {"username": "synthetic-user", "secret": "synthetic-secret"})
+        self.assertIn("root/install.sh", observed["stderr"].getvalue())  # Pinned profile missing here.
+        launcher.assert_called_once_with("forget-auth", token)
+        state = manager.load_state()
+        self.assertEqual((state.pid, state.config, state.auth, state.log),
+                         (4321, str(run_dir / f"profile-{token}.ovpn"), str(run_dir / f"auth-{token}.txt"),
+                          str(run_dir / f"daemon-{token}.log")))
+        self.assertFalse((self.root / "runtime").exists() and any((self.root / "runtime").iterdir()))
+
+    def test_matching_pinned_profile_launches_without_warning(self):
+        patches, observed, _launcher, _run_dir = self.root_launch()
+        (self.root / "pinned").mkdir()
+        (self.root / "pinned" / "dev.ovpn").write_text(SAFE_PROFILE + "\n\n")
+        with patches:
+            self.assertEqual(daemon.connect_daemon("dev", self.credentials, self.profile, "1.1.3", manager), 0)
+        self.assertNotIn("root/install.sh", observed["stderr"].getvalue())
+
+    def test_refused_root_launch_cleans_its_files_through_the_launcher(self):
+        patches, observed, launcher, _run_dir = self.root_launch(exit_code=2)
+        with patches, self.assertRaises(core.RuntimeSafetyError):
+            daemon.connect_daemon("dev", self.credentials, self.profile, "1.1.3", manager)
+        token = observed["command"][-1]
+        self.assertIn(mock.call("cleanup", token), launcher.call_args_list)
+        self.assertIn(mock.call("forget-auth", token), launcher.call_args_list)
+        self.assertIsNone(manager.load_state())
 
     def test_synthetic_native_daemon_survives_launcher_parent_exit(self):
         executable = self.root / "fake-openvpn.py"

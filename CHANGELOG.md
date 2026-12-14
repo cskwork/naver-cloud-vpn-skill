@@ -4,6 +4,8 @@
 
 - Read the new environment's OTP before stopping the current tunnel when switching between dev and audit. A cancelled or empty OTP, or a rejected ID/password, now keeps the current VPN connected. A wrong OTP is still found only by OpenVPN after the old tunnel stops. Sudo is rechecked after the OTP so a slow SMS cannot expire it mid-switch.
 - Document optional Touch ID for sudo through `/etc/pam.d/sudo_local`, and why each switch still needs one SMS OTP.
+- Add an optional root launcher (`root/install.sh`): no Mac password for connecting or switching. It runs a signature-checked root-owned copy of OpenVPN with dev/audit profiles pinned at install; only the ID and OTP travel, on stdin.
+- Fill the OTP from the forwarded NAVER SMS in Messages when Terminal has Full Disk Access; typing still works and remains the fallback.
 
 ## 0.2.0 — 2026-12-02
 

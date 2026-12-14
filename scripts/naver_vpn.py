@@ -36,6 +36,12 @@ PROFILES_DIR = Path.home() / "Library/Application Support/ncurion-sa-client/vpn/
 DEFAULT_ENV_FILE = Path.home() / ".config/naver-cloud-vpn/.env"
 RUNTIME_DIR = Path.home() / ".config/naver-cloud-vpn/runtime"
 MANAGEMENT = ("127.0.0.1", 7501)
+# Optional root launcher (root/install.sh): a password-free, signature-checked OpenVPN copy.
+ROOT_HELPER = Path("/usr/local/libexec/aidt-vpn/aidt-vpn-root")
+ROOT_OPENVPN = ROOT_HELPER.parent / "bin/openvpn"
+ROOT_RUN_DIR = ROOT_HELPER.parent / "run"
+ROOT_PROFILES_DIR = ROOT_HELPER.parent / "profiles"  # dev/audit profiles pinned at install
+_root_helper_ready: bool | None = None
 
 MAX_CONFIG_BYTES = 16_384
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -643,6 +649,34 @@ def management_port_open() -> bool:
             return True
     except OSError:
         return False
+
+
+def root_helper_ready() -> bool:
+    """True when root/install.sh installed the launcher and sudo runs it without a password."""
+    global _root_helper_ready
+    if _root_helper_ready is None:
+        _root_helper_ready = False
+        try:
+            metadata = ROOT_HELPER.lstat()
+            if stat.S_ISREG(metadata.st_mode) and metadata.st_uid == 0 and not metadata.st_mode & 0o022:
+                _root_helper_ready = subprocess.run(
+                    ["/usr/bin/sudo", "-n", str(ROOT_HELPER), "check"], check=False, timeout=30,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                ).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return _root_helper_ready
+
+
+def root_helper(command: str, token: str) -> None:
+    try:
+        result = subprocess.run(["/usr/bin/sudo", "-n", str(ROOT_HELPER), command, token], check=False,
+                                timeout=30, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RuntimeSafetyError(f"root VPN launcher {command} could not run") from error
+    if result.returncode:
+        raise RuntimeSafetyError(f"root VPN launcher refused {command}")
 
 
 def sudo_ready() -> bool:

@@ -12,7 +12,7 @@ Use `scripts/vpn.py` for the default dev (`vpn2361`) and audit (`vpn2203`) profi
 - An explicit user request to connect, switch, or disconnect authorizes that network change. Do not ask again for the same authorized action.
 - `--status` is read-only. It reads no credentials, performs no authentication, and reports process identity, management state, and mode separately.
 - `--setup` only saves ID/password locally. Enter secrets directly in the user's Mac Terminal through `getpass`; never accept or expose them in chat, command arguments, environment variables, or logs.
-- Store credentials only in `~/.config/naver-cloud-vpn/{dev,audit}.env`, mode `0600`, in a private directory. OTP is interactive and never stored persistently. A sudo prompt needs the **Mac login password** (or Touch ID when enabled, see README).
+- Store credentials only in `~/.config/naver-cloud-vpn/{dev,audit}.env`, mode `0600`, in a private directory. OTP is interactive and never stored persistently. A sudo prompt needs the **Mac login password** (or Touch ID when enabled, see README). When `root/install.sh` installed the root launcher, there is no sudo prompt. With Full Disk Access for Terminal, the OTP is filled from the forwarded SMS.
 
 ## Commands
 
