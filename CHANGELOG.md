@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 — 2026-12-14
+
+- Read the new environment's OTP before stopping the current tunnel when switching between dev and audit. A cancelled or empty OTP, or a rejected ID/password, now keeps the current VPN connected. A wrong OTP is still found only by OpenVPN after the old tunnel stops. Sudo is rechecked after the OTP so a slow SMS cannot expire it mid-switch.
+- Document optional Touch ID for sudo through `/etc/pam.d/sudo_local`, and why each switch still needs one SMS OTP.
+
 ## 0.2.0 — 2026-12-02
 
 - Close the macOS menu bar app's VPN Terminal window automatically after a verified daemon connection. Keep the window open for errors and legacy foreground connections.

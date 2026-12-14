@@ -12,7 +12,7 @@ Use `scripts/vpn.py` for the default dev (`vpn2361`) and audit (`vpn2203`) profi
 - An explicit user request to connect, switch, or disconnect authorizes that network change. Do not ask again for the same authorized action.
 - `--status` is read-only. It reads no credentials, performs no authentication, and reports process identity, management state, and mode separately.
 - `--setup` only saves ID/password locally. Enter secrets directly in the user's Mac Terminal through `getpass`; never accept or expose them in chat, command arguments, environment variables, or logs.
-- Store credentials only in `~/.config/naver-cloud-vpn/{dev,audit}.env`, mode `0600`, in a private directory. OTP is interactive and never stored persistently. A sudo prompt needs the **Mac login password**.
+- Store credentials only in `~/.config/naver-cloud-vpn/{dev,audit}.env`, mode `0600`, in a private directory. OTP is interactive and never stored persistently. A sudo prompt needs the **Mac login password** (or Touch ID when enabled, see README).
 
 ## Commands
 
@@ -26,7 +26,7 @@ python3 scripts/vpn.py --disconnect
 
 Agent flow: the agent cannot type the Mac password or OTP. Run `vpn --status` (`~/.local/bin/vpn` links to this folder's `vpn`); if `active` is empty, open the user's Terminal with `open -a Terminal <skill>/dev.command` (audit: `audit.command`). Then report what is already done, say that the OTP is needed in that Terminal, and end the turn. Do not wait in a polling loop: the user may not see the request, and work that finished meanwhile stays unreported (an agent once polled for 35 minutes while the deployment it had started was already done). When the user replies, run `vpn --status` once and continue only if `CONNECTED`. The terminal command is the only connect path: GUI app clicks and computer-use stay out of it.
 
-A successful default connection runs the installed OpenVPN binary in its native daemon mode. The command returns only after the exact process identity, management PID, management `CONNECTED` state, and initialization-complete log marker agree. Closing Terminal afterward keeps that selected tunnel running. Only **one of dev or audit** runs at a time; switching gracefully stops the old tunnel before starting the new one. No Python supervisor or boot-time service is installed.
+A successful default connection runs the installed OpenVPN binary in its native daemon mode. The command returns only after the exact process identity, management PID, management `CONNECTED` state, and initialization-complete log marker agree. Closing Terminal afterward keeps that selected tunnel running. Only **one of dev or audit** runs at a time; switching reads the new OTP first, then gracefully stops the old tunnel and starts the new one. No Python supervisor or boot-time service is installed.
 
 Running the already connected environment returns without OTP, sudo, or restarting it. An older foreground connection remains Terminal-dependent: the command says so. Migrate it only through an authorized explicit reconnect:
 
@@ -42,5 +42,5 @@ python3 scripts/vpn.py dev --reconnect
 - An app-generated `Contents/vpn/auth-file.txt` is the only tolerated pre-disconnect signature mismatch. With no tunnel remaining, move that regular, user-owned, single-link file without reading it into a private `app-auth-backup-*` directory, set `0600`, then require full strict signature verification.
 - Daemon startup is bounded to 90 seconds, plus bounded graceful cleanup. A zero launcher exit is not connection proof. Remove the temporary OTP file on success and failure. Keep private profile/log files only while the tunnel or an uncertain launcher may still need them; remove them after verified disconnect.
 - A pending startup record fences new transitions while its launcher is alive or cannot be identified. Report `pending`/unknown rather than disconnected. Preserve ownership and private files after an unverified stop; never overwrite that record with a new launch.
-- ID/password and OTP authentication happen after the old tunnel stops. Failed authentication leaves it disconnected; there is no automatic restoration. Server session expiry or a network interruption can still end a daemon tunnel; a fresh OTP may be needed to reconnect.
+- When switching, the ID/password check and OTP prompt happen while the old tunnel still runs; a cancelled or empty OTP, or a rejected ID/password, keeps it connected. Only OpenVPN checks the OTP itself, after the old tunnel stops: a wrong or expired OTP leaves both disconnected; there is no automatic restoration. A same-environment `--reconnect` and the legacy app-auth-file case keep the stop-first order. Server session expiry or a network interruption can still end a daemon tunnel; a fresh OTP may be needed to reconnect.
 - `CONNECTED` proves tunnel initialization, not the identity of services behind private addresses. Verify the target environment independently when needed.

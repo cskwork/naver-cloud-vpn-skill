@@ -87,6 +87,14 @@ class DaemonTests(unittest.TestCase):
         self.assertEqual(manager.load_state().mode, "daemon")
         self.assertEqual(manager.load_state().pid, 4321)
 
+    def test_prepared_otp_skips_second_authentication(self):
+        with self.launch() as (observed, _control, _stop), \
+             mock.patch.object(core, "authenticate", side_effect=AssertionError("authenticated twice")), \
+             mock.patch.object(daemon.getpass, "getpass", side_effect=AssertionError("asked OTP twice")):
+            self.assertEqual(daemon.connect_daemon("dev", self.credentials, self.profile, "1.1.3", manager,
+                                                   (core.AuthResult(True), "123456")), 0)
+        self.assertFalse(observed["auth"].exists())
+
     def test_launcher_zero_without_initialization_never_reports_connected_and_cleans(self):
         with self.launch(initialized=False) as (observed, control, stop), \
              mock.patch.object(daemon, "START_TIMEOUT", 0), \

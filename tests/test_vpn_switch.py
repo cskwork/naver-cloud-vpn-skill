@@ -434,6 +434,68 @@ class SwitchTests(unittest.TestCase):
         finally:
             os.close(descriptor)
 
+    def run_switch(self, argv, *, active_environment="dev", signature="valid", otp="123456",
+                   authenticate_error=None):
+        connection = switch.Connection(47420, active_environment, "date", "config", "auth", True)
+        events = []
+        def authenticate(*_args):
+            events.append("authenticate")
+            if authenticate_error is not None:
+                raise authenticate_error
+            return vpn.AuthResult(True)
+        def read_otp(_prompt):
+            events.append("otp")
+            if isinstance(otp, BaseException):
+                raise otp
+            return otp
+        def connect(*args):
+            events.append(("connect", args[5] if len(args) > 5 else None))
+            return 0
+        credentials = vpn.Credentials("vpn2203", "synthetic-user", "synthetic-secret")
+        with mock.patch.object(switch, "processes", side_effect=[[connection], []]), \
+             mock.patch.object(switch, "installation_preflight", return_value=signature), \
+             mock.patch.object(switch, "require_terminal"), \
+             mock.patch.object(vpn, "resolve_profile", return_value=Path("profile")), \
+             mock.patch.object(vpn, "load_profile", return_value=object()), \
+             mock.patch.object(vpn, "check_tls", return_value=True), \
+             mock.patch.object(switch, "credentials_for", return_value=credentials), \
+             mock.patch.object(switch, "management_control", return_value=mock.Mock()), \
+             mock.patch.object(switch, "authorize_sudo", side_effect=lambda: events.append("sudo")), \
+             mock.patch.object(vpn, "authenticate", side_effect=authenticate), \
+             mock.patch.object(vpn, "collect_metadata", return_value=object()), \
+             mock.patch.object(vpn_daemon.getpass, "getpass", side_effect=read_otp), \
+             mock.patch.object(switch, "stop_connection", side_effect=lambda *_: events.append("stop")), \
+             mock.patch.object(vpn, "management_port_open", return_value=False), \
+             mock.patch.object(switch, "backup_app_auth_file"), \
+             mock.patch.object(vpn, "verify_installation", return_value="1.1.3"), \
+             mock.patch.object(vpn_daemon, "connect_daemon", side_effect=connect), \
+             contextlib.redirect_stderr(io.StringIO()):
+            return switch.main(argv), events
+
+    def test_switch_reads_new_otp_before_stopping_current_tunnel(self):
+        code, events = self.run_switch(["audit"])
+        self.assertEqual(code, 0)
+        self.assertEqual(events[:5], ["sudo", "authenticate", "otp", "sudo", "stop"])
+        self.assertEqual(events[5], ("connect", (vpn.AuthResult(True), "123456")))
+
+    def test_cancelled_or_empty_otp_or_rejected_password_keeps_current_tunnel(self):
+        code, events = self.run_switch(["audit"], otp=KeyboardInterrupt())
+        self.assertEqual(code, 130)
+        self.assertNotIn("stop", events)
+        code, events = self.run_switch(["audit"], otp="")
+        self.assertEqual(code, 1)
+        self.assertNotIn("stop", events)
+        code, events = self.run_switch(["audit"], authenticate_error=vpn.ApiError("rejected"))
+        self.assertEqual(code, 1)
+        self.assertNotIn("stop", events)
+
+    def test_same_environment_reconnect_and_legacy_signature_keep_stop_first_order(self):
+        for argv, signature in ((["dev", "--reconnect"], "valid"), (["audit"], "legacy_auth_file_present")):
+            with self.subTest(argv=argv, signature=signature):
+                code, events = self.run_switch(argv, signature=signature)
+                self.assertEqual(code, 0)
+                self.assertEqual(events, ["sudo", "stop", ("connect", None)])
+
     def test_failed_stop_preserves_live_managed_ownership_record(self):
         owned = switch.Connection(47420, "dev", "date", "config", "auth", True)
         def record(*_args):

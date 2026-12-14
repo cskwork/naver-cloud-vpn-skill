@@ -6,7 +6,7 @@ Connect or switch existing NAVER Cloud SSL VPN profiles on macOS from Terminal. 
 
 - macOS, Python 3.10 or newer, and the installed, signed NAVER Cloud SSL VPN app.
 - Existing VPN profiles and valid credentials. The convenience wrapper defaults to dev `vpn2361` and audit `vpn2203`; production is excluded.
-- Terminal access for the initial ID/password setup, sudo authorization, and OTP. There are no pip dependencies, sudoers changes, or services installed at boot.
+- Terminal access for the initial ID/password setup, sudo authorization, and OTP. There are no pip dependencies, sudoers changes, or services installed at boot. Touch ID for sudo is optional (see below).
 
 The bundled app version 1.1.3 and OpenVPN 2.5.7 informed this implementation. Other app versions must pass the same signature, signer, profile, and protocol checks.
 
@@ -22,11 +22,11 @@ python3 scripts/vpn.py dev
 python3 scripts/vpn.py --disconnect
 ```
 
-`--setup` saves separate local credential files for both environments without authenticating. Use `dev --setup` or `audit --setup` to save just one. Missing credentials are also prompted for on first connection. All secrets are entered directly in Terminal, never in chat or command arguments. If sudo displays `Password:`, enter your **Mac login password**, not the VPN password. Enter the fresh OTP at `OTP:`.
+`--setup` saves separate local credential files for both environments without authenticating. Use `dev --setup` or `audit --setup` to save just one. Missing credentials are also prompted for on first connection. All secrets are entered directly in Terminal, never in chat or command arguments. If sudo displays `Password:`, enter your **Mac login password**, not the VPN password (or touch Touch ID when enabled). Enter the fresh OTP at `OTP:`.
 
 Wait for `CONNECTED <environment> daemon` before closing Terminal. This requires a verified process and management PID, management state `CONNECTED`, and OpenVPN's initialization-complete marker. A launcher exit code of zero alone does not count.
 
-The same environment can be requested again without another OTP or restart. Switching environments stops the old VPN before starting the new one. Explicitly disconnect with `--disconnect`; it needs no credential read, OTP, or sudo prompt. An optional environment, such as `audit --disconnect`, refuses to stop a different active environment.
+The same environment can be requested again without another OTP or restart. Switching environments asks for the new OTP first, then stops the old VPN and starts the new one. Explicitly disconnect with `--disconnect`; it needs no credential read, OTP, or sudo prompt. An optional environment, such as `audit --disconnect`, refuses to stop a different active environment.
 
 For a connection created by an older foreground version, `--status` reports `mode: foreground`. Keep its Terminal open until an authorized reconnect migrates it:
 
@@ -60,6 +60,20 @@ Quitting the app does not disconnect the VPN. Login auto-start is optional throu
 
 Build validation checks the bundle signature, four status renderings, preference persistence/reset, and bundled command paths. Run `zsh app/test.sh` for status-decoding and probe tests. Run `"build/AIDT VPN.app/Contents/MacOS/AIDTVPN" --check-live` to check the actual read-only status path. To check real Terminal dispatch without switching VPN, run `"build/AIDT VPN.app/Contents/MacOS/AIDTVPN" --check-terminal /absolute/path/to/safe.command` with a harmless executable script. A successful dispatch is not VPN connection proof.
 
+## Optional: Touch ID for sudo
+
+macOS keeps `/etc/pam.d/sudo_local` across system updates. On a Mac with a Touch ID sensor (a MacBook, or a Mac mini/Studio with a Magic Keyboard with Touch ID and an enrolled finger), you can approve the sudo step with Touch ID instead of typing the Mac password. Run once in Terminal:
+
+```bash
+sed -e 's/^#auth/auth/' /etc/pam.d/sudo_local.template | sudo tee /etc/pam.d/sudo_local
+```
+
+This applies to every `sudo` on the Mac. Over SSH, or inside tmux or screen, sudo falls back to the password.
+
+## Why each switch needs a fresh OTP
+
+The NAVER servers push no reusable session token, so every OpenVPN login needs a new SMS OTP. Both environments also push the same `10.0.0.0/16` route and reuse the same private addresses, so only one tunnel can carry that route at a time. Switching therefore always means one new OTP.
+
 ## Initial NAVER app disconnect
 
 OpenVPN permits a single management client. If the NAVER app is connected, click **Disconnect once in that app**, then run the wrapper. The wrapper refuses an occupied management connection before requesting sudo or changing the VPN. It does not automate the GUI or take over its socket. Later wrapper-owned connections can be switched through their verified management connection.
@@ -72,7 +86,7 @@ A legacy app-generated authentication file can invalidate the app's sealed resou
 
 Startup has a 90-second deadline and bounded graceful cleanup. Unknown, production, ambiguous, or multiple OpenVPN processes are refused. Stops use the PID-verified local management command `signal SIGTERM`, never a force kill. A failed stop or uncertain launcher preserves its ownership record and private files and blocks another launch; status reports a pending or unknown state. Resolve that reported process before retrying.
 
-Authentication occurs after the previous tunnel stops. A failed password/OTP or failed connection leaves the previous tunnel disconnected; automatic restoration is not provided. Closing Terminal after successful daemon startup does not deliberately disconnect it, but server session expiry, sleep, or network loss may still do so. Reconnection can require another OTP.
+When switching, the ID/password check and OTP prompt run while the previous tunnel still works, so a cancelled or empty OTP, or a rejected ID/password, keeps it connected. Only OpenVPN checks the OTP itself, after the old tunnel stops, so a wrong or expired OTP leaves both disconnected; automatic restoration is not provided. Closing Terminal after successful daemon startup does not deliberately disconnect it, but server session expiry, sleep, or network loss may still do so. Reconnection can require another OTP.
 
 Status separates process presence, mode, and management state. Tunnel initialization does not prove which backend environment a private address reaches; check that service separately if necessary.
 

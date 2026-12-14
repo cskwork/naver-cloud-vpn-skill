@@ -506,7 +506,7 @@ def main(argv: list[str] | None = None) -> int:
             lock = transition_lock(wait_seconds=3)
         state = load_state()
         active = processes(state)
-        installation_preflight()
+        signature = installation_preflight()
         if (state is not None and not active and not args.setup
                 and (state.pid == 0 or (state.managed and state.mode == "daemon"))):
             cleanup_connection(state)  # ps proved no owned tunnel/uncertain launcher remains.
@@ -543,6 +543,13 @@ def main(argv: list[str] | None = None) -> int:
         if active:
             control = management_control(active[0])
         authorize_sudo()
+        prepared = None
+        if active and active[0].environment != environment and signature == "valid":
+            # Switching: read the new OTP while the current tunnel still runs, so a cancelled
+            # OTP or rejected ID/password keeps it. Only OpenVPN checks the OTP itself.
+            from vpn_daemon import obtain_secret
+            prepared = obtain_secret(credentials, profile, vpn.verify_installation(), sys.modules[__name__])
+            authorize_sudo()  # The SMS wait can outlast the sudo timestamp; renew it before the stop.
         if active:
             stop_connection(active[0], control)
             control.close()
@@ -553,7 +560,7 @@ def main(argv: list[str] | None = None) -> int:
         version = vpn.verify_installation()
 
         from vpn_daemon import connect_daemon
-        return connect_daemon(environment, credentials, profile, version, sys.modules[__name__])
+        return connect_daemon(environment, credentials, profile, version, sys.modules[__name__], prepared)
     except KeyboardInterrupt:
         return 130
     except (vpn.VpnError, OSError, plistlib.InvalidFileException):

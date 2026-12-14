@@ -40,8 +40,9 @@ def daemon_command(config: Path, authentication: Path, log: Path) -> list[str]:
     ]
 
 
-def connect_daemon(environment: str, credentials: vpn.Credentials,
-                   profile: vpn.ProfileInfo, version: str, manager: ModuleType) -> int:
+def obtain_secret(credentials: vpn.Credentials, profile: vpn.ProfileInfo, version: str,
+                  manager: ModuleType) -> tuple[vpn.AuthResult, str]:
+    """Run the ID/password API step and read the OTP; changes no tunnel or file."""
     result = vpn.authenticate(vpn.HttpsTransport(), profile, credentials, vpn.collect_metadata(version))
     secret = credentials.password
     if result.otp_required:
@@ -49,6 +50,13 @@ def connect_daemon(environment: str, credentials: vpn.Credentials,
         secret = getpass.getpass("OTP: ")
     if not secret or any(character in secret for character in "\r\n\x00"):
         raise vpn.ConfigError("authentication secret was empty or invalid")
+    return result, secret
+
+
+def connect_daemon(environment: str, credentials: vpn.Credentials,
+                   profile: vpn.ProfileInfo, version: str, manager: ModuleType,
+                   prepared: tuple[vpn.AuthResult, str] | None = None) -> int:
+    result, secret = prepared or obtain_secret(credentials, profile, version, manager)
     content = result.profile_bytes if result.profile_bytes is not None else profile.text.encode("utf-8")
     vpn.parse_profile_text(content.decode("utf-8"), profile.path)
     config = private_file("profile-", ".ovpn", content)
