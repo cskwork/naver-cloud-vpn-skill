@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1 — 2026-12-15
+
+- Fail a start that cannot succeed sooner: 10 seconds without an identifiable daemon after its launcher returns, or 50 seconds without any answer from the VPN server, instead of always waiting up to 90 seconds. The OTP wait is not counted and the 90-second overall limit stays. The 50 seconds leave room for the profiles' three 10-second TCP attempts.
+- Report `AUTH_FAILED` as an authentication rejection, not as "exited before connecting": the daemon log is read before the process check. The message claims no reason, nothing is retried, and OpenVPN gets up to 5 seconds to exit by itself before it is stopped.
+- Name the cause class of other failed starts, including a failed launcher, without printing log text. Pushed-option warnings and log lines from before the server's first answer no longer decide the cause.
+- Print `STATE <name> (+N.Ns)` progress lines while starting.
+- Keep waiting when the management connection drops or times out during startup, and read a daemon log that holds bytes that are not UTF-8.
+- Menu bar app 1.3.1 bundles these scripts.
+
 ## 0.3.0 — 2026-12-15
 
 - Read the new environment's OTP before stopping the current tunnel when switching between dev and audit. A cancelled or empty OTP, or a rejected ID/password, now keeps the current VPN connected. A wrong OTP is still found only by OpenVPN after the old tunnel stops. Sudo is rechecked after the OTP so a slow SMS cannot expire it mid-switch.
