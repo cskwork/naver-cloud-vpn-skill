@@ -310,9 +310,9 @@ class FastFailTests(unittest.TestCase):
         self.assertGreaterEqual(run.stops[0], 3 + daemon.AUTH_EXIT_WAIT)
         self.assert_cleaned(run)
 
-    def test_rejection_wait_ignores_other_approved_vpn_processes(self):
+    def test_other_approved_vpn_processes_neither_hold_nor_block_cleanup_of_a_rejected_start(self):
         # A NAVER app connection that processes() also lists must not hold a rejected start for the whole wait,
-        # whether or not this start's daemon was identified yet.
+        # nor be taken for this start's daemon at cleanup, whether or not the daemon was identified yet.
         app = SimpleNamespace(managed=False)
         cases = {
             "identified": Scenario(log=lambda t: ANSWERED + ("AUTH_FAILED\n" if t >= 3 else ""),
@@ -328,6 +328,8 @@ class FastFailTests(unittest.TestCase):
                 run = self.start(scenario)
                 self.assertIsInstance(run.error, core.ApiError)
                 self.assertLess(run.failed_after, 3.5)
+                self.assertEqual(run.stops, [], "the app connection is not this start's daemon")
+                self.assert_cleaned(run)
 
     def test_rejection_before_identification_waits_for_the_daemon_to_exit(self):
         # Seen before the daemon was identified: wait on the pending record, so cleanup does not race the exit.

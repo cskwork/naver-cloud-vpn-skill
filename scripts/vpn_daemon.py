@@ -378,7 +378,8 @@ def connect_daemon(environment: str, credentials: vpn.Credentials,
             if owned is not None:
                 cleanup_control = None
                 try:
-                    if manager.processes(owned):
+                    # processes() also lists an approved NAVER app connection; only this daemon needs a stop.
+                    if owned in manager.processes(owned):
                         cleanup_control = manager.management_control(owned)
                         manager.stop_connection(owned, cleanup_control)
                     else:
@@ -392,8 +393,10 @@ def connect_daemon(environment: str, credentials: vpn.Credentials,
                         cleanup_control.close()
             else:
                 try:
+                    # Only a managed daemon matching the pending record can be this start's; an app
+                    # connection that processes() also lists is not, and must not keep its files.
                     stopped = (not launch_attempted or (child is not None and not launcher_alive
-                               and not manager.processes(manager.load_state())))
+                               and not any(found.managed for found in manager.processes(manager.load_state()))))
                 except (vpn.VpnError, OSError):
                     print("ERROR: daemon process inspection failed; private startup files retained", file=sys.stderr)
             if stopped:

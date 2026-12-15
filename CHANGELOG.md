@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2 — 2026-12-15
+
+- Clean up a failed start correctly while an approved NAVER app connection is also running: only this start's daemon is waited for or stopped, and its private files and pending record are removed instead of kept, so the next start is not blocked.
+- Menu bar app 1.3.2 bundles these scripts.
+
 ## 0.3.1 — 2026-12-15
 
 - Fail a start that cannot succeed sooner: 10 seconds without an identifiable daemon after its launcher returns, or 50 seconds without any answer from the VPN server, instead of always waiting up to 90 seconds. The OTP wait is not counted and the 90-second overall limit stays. The 50 seconds leave room for the profiles' three 10-second TCP attempts.
