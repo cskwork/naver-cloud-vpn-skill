@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 — 2026-12-17
+
+- `dev.command` and `audit.command` close their Terminal window after a verified daemon connection, like the menu bar app. After an error the message stays up to 2 minutes, then the window closes.
+- Opening a connect window while another one still waits for the OTP brings the waiting window to the front and closes the new one, instead of stacking windows that each fail with "another VPN transition is in progress". The waiting window is found by its `AIDT-VPN-WAITING` title, which a window showing a failure drops, so a retry after a failure is not blocked.
+- An unanswered OTP prompt gives up after 180 seconds, so a forgotten window no longer holds the switch lock indefinitely.
+- When this Mac has received no SMS (iMessage does not count) for a day, say that iPhone Text Message Forwarding must be on for automatic OTP entry.
+
 ## 0.3.2 — 2026-12-15
 
 - Clean up a failed start correctly while an approved NAVER app connection is also running: only this start's daemon is waited for or stopped, and its private files and pending record are removed instead of kept, so the next start is not blocked.

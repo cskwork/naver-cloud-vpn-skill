@@ -11,8 +11,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/vpn/scripts"
 cp "$repo/dev.command" "$repo/audit.command" "$repo/vpn" "$app/Contents/Resources/vpn/"
 cp connect.command "$app/Contents/Resources/vpn/dev-menu.command"
 cp connect.command "$app/Contents/Resources/vpn/audit-menu.command"
-cp close-terminal.applescript "$app/Contents/Resources/vpn/"
-cp "$repo"/scripts/*.py "$app/Contents/Resources/vpn/scripts/"
+cp close-terminal.applescript focus-waiting.applescript "$app/Contents/Resources/vpn/"
+cp "$repo"/scripts/*.py "$repo"/scripts/*.zsh "$app/Contents/Resources/vpn/scripts/"
 xcrun swiftc main.swift Status.swift -target "$(uname -m)-apple-macos13.0" -O -framework AppKit -o "$app/Contents/MacOS/AIDTVPN"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

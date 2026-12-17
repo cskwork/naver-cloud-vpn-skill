@@ -29,17 +29,17 @@ class SmsOtpTests(unittest.TestCase):
         self.database = Path(self.temporary.name) / "chat.db"
         with sqlite3.connect(self.database) as connection:
             connection.execute("CREATE TABLE message (ROWID INTEGER PRIMARY KEY, text TEXT, "
-                               "attributedBody BLOB, date INTEGER, is_from_me INTEGER)")
+                               "attributedBody BLOB, date INTEGER, is_from_me INTEGER, service TEXT DEFAULT 'SMS')")
         self.since = time.time() - 60
         patch = mock.patch.object(sms_otp, "CHAT_DB", self.database)
         patch.start()
         self.addCleanup(patch.stop)
 
-    def add(self, *, text=None, body=None, offset=10.0, from_me=0):
+    def add(self, *, text=None, body=None, offset=10.0, from_me=0, service="SMS"):
         date = int((self.since + offset - sms_otp.APPLE_EPOCH) * 1_000_000_000)
         with sqlite3.connect(self.database) as connection:
-            connection.execute("INSERT INTO message (text, attributedBody, date, is_from_me) VALUES (?, ?, ?, ?)",
-                               (text, body, date, from_me))
+            connection.execute("INSERT INTO message (text, attributedBody, date, is_from_me, service) "
+                               "VALUES (?, ?, ?, ?, ?)", (text, body, date, from_me, service))
 
     def stream(self, typed: str = ""):
         read, write = os.pipe()
@@ -85,6 +85,22 @@ class SmsOtpTests(unittest.TestCase):
             self.assertEqual(sms_otp.read_or_prompt(self.since, wait_seconds=0, stream=self.stream(),
                                                     prompt=prompt), "999999")
         self.assertEqual(prompt.call_count, 2)
+
+    def test_unattended_prompt_gives_up_and_typed_prompt_returns_code(self):
+        with mock.patch("builtins.print"):
+            self.assertEqual(sms_otp.timed_prompt("OTP: ", seconds=0.05, stream=self.stream()), "")
+            self.assertEqual(sms_otp.timed_prompt("OTP: ", seconds=1, stream=self.stream("123456\n")), "123456")
+
+    def test_stale_forwarding_is_reported(self):
+        self.add(text="old", offset=-3 * 86400)
+        self.add(text="imessage", offset=0, service="iMessage")  # iMessage does not prove SMS forwarding.
+        with mock.patch("builtins.print") as printed:
+            sms_otp.warn_if_forwarding_stale(time.time())
+        self.assertIn("문자 메시지 전달", printed.call_args.args[0])
+        self.add(text="recent", offset=0)
+        with mock.patch("builtins.print") as printed:
+            sms_otp.warn_if_forwarding_stale(time.time())
+        printed.assert_not_called()
 
 
 if __name__ == "__main__":
