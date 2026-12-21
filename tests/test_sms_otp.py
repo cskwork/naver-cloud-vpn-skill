@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -34,6 +36,14 @@ class SmsOtpTests(unittest.TestCase):
         patch = mock.patch.object(sms_otp, "CHAT_DB", self.database)
         patch.start()
         self.addCleanup(patch.stop)
+        # Tests read this Mac's messages unless a test names an SMS Mac itself.
+        host_file = mock.patch.object(sms_otp, "SMS_HOST_FILE", Path(self.temporary.name) / "sms-host")
+        host_file.start()
+        self.addCleanup(host_file.stop)
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("NAVER_VPN_SMS_HOST", None)
 
     def add(self, *, text=None, body=None, offset=10.0, from_me=0, service="SMS"):
         date = int((self.since + offset - sms_otp.APPLE_EPOCH) * 1_000_000_000)
@@ -101,6 +111,94 @@ class SmsOtpTests(unittest.TestCase):
         with mock.patch("builtins.print") as printed:
             sms_otp.warn_if_forwarding_stale(time.time())
         printed.assert_not_called()
+
+
+
+def completed(stdout="", returncode=0):
+    return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="")
+
+
+class RemoteSmsTests(unittest.TestCase):
+    """The SMS arrives on another Mac and is read there through `hc exec`."""
+
+    stream = SmsOtpTests.stream
+
+    def setUp(self):
+        SmsOtpTests.setUp(self)
+        sms_otp.SMS_HOST_FILE.write_text("macbookpro\n", encoding="utf-8")
+
+    def test_host_comes_from_environment_first_then_file_and_bad_names_are_ignored(self):
+        self.assertEqual(sms_otp.sms_host(), "macbookpro")
+        os.environ["NAVER_VPN_SMS_HOST"] = "studio"
+        self.assertEqual(sms_otp.sms_host(), "studio")
+        os.environ["NAVER_VPN_SMS_HOST"] = "-x; rm"
+        self.assertIsNone(sms_otp.sms_host())
+
+    def test_code_is_read_on_the_sms_mac_from_text_or_archived_body(self):
+        rows = [{"text": "[은행] 인증번호 333333", "body": ""},
+                {"text": None, "body": archived("[네이버 클라우드 플랫폼] SSL VPN 인증번호 [555555]").hex()}]
+        with mock.patch.object(sms_otp.subprocess, "run", return_value=completed(json.dumps(rows))) as run:
+            self.assertEqual(sms_otp.find_code(self.since), "555555")
+        command = run.call_args.args[0]
+        self.assertEqual(command[1:6], ["exec", "--on", "macbookpro", "--timeout", "10"])
+        self.assertEqual(command[command.index("--") + 1:command.index("--") + 3], ["/bin/sh", "-c"])
+        threshold = int((self.since - sms_otp.APPLE_EPOCH) * 1_000_000_000)
+        self.assertIn(f"date >= {threshold}", command[-1])
+
+    def test_no_rows_means_no_code_yet(self):
+        with mock.patch.object(sms_otp.subprocess, "run", return_value=completed("")):
+            self.assertIsNone(sms_otp.find_code(self.since))
+
+    def test_unreachable_sms_mac_falls_back_to_typing(self):
+        prompt = mock.Mock(return_value="654321")
+        failed = completed('{"error":{"kind":"unavailable"}}', returncode=1)
+        with mock.patch.object(sms_otp.subprocess, "run", return_value=failed), \
+             mock.patch("builtins.print") as printed:
+            self.assertEqual(sms_otp.read_or_prompt(self.since, stream=self.stream(), prompt=prompt), "654321")
+        prompt.assert_called_once_with("OTP: ")
+        self.assertIn("macbookpro", printed.call_args_list[0].args[0])
+
+    def test_sms_arriving_on_the_sms_mac_is_used_without_prompt(self):
+        answers = [completed(""), completed(json.dumps([{"date": 1}])),
+                   completed(json.dumps([{"text": "NAVER Cloud VPN 인증번호 777777", "body": None}]))]
+        prompt = mock.Mock(side_effect=AssertionError("prompted"))
+        with mock.patch.object(sms_otp.subprocess, "run", side_effect=answers), mock.patch("builtins.print"):
+            self.assertEqual(sms_otp.read_or_prompt(self.since, stream=self.stream(), prompt=prompt), "777777")
+
+    def test_link_lost_during_wait_stops_remote_polling(self):
+        answers = [completed(""), completed(json.dumps([{"date": 1}])), completed("", returncode=124)]
+        prompt = mock.Mock(return_value="123456")
+        with mock.patch.object(sms_otp.subprocess, "run", side_effect=answers) as run, \
+             mock.patch("builtins.print") as printed:
+            self.assertEqual(sms_otp.read_or_prompt(self.since, wait_seconds=2.5, stream=self.stream(),
+                                                    prompt=prompt), "123456")
+        self.assertEqual(run.call_count, 3)
+        self.assertTrue(any("자동 입력을 멈췄습니다" in call.args[0] for call in printed.call_args_list))
+
+    def test_quick_failure_during_wait_is_retried(self):
+        answers = [completed(""), completed(json.dumps([{"date": 1}])), completed("", returncode=1),
+                   completed(json.dumps([{"text": "NAVER Cloud VPN 인증번호 777777", "body": None}]))]
+        prompt = mock.Mock(side_effect=AssertionError("prompted"))
+        with mock.patch.object(sms_otp.subprocess, "run", side_effect=answers), mock.patch("builtins.print"):
+            self.assertEqual(sms_otp.read_or_prompt(self.since, wait_seconds=5, stream=self.stream(),
+                                                    prompt=prompt), "777777")
+
+    def test_unreadable_host_file_means_no_sms_mac(self):
+        sms_otp.SMS_HOST_FILE.write_bytes(b"\xff\xfe")
+        self.assertIsNone(sms_otp.sms_host())
+
+    def test_status_reports_whether_the_sms_mac_is_connected(self):
+        listing = {"machines": [{"name": "macbookpro", "state": "connected"},
+                                {"name": "studio", "state": "needs_login"}]}
+        with mock.patch.object(sms_otp.subprocess, "run", return_value=completed(json.dumps(listing))):
+            self.assertEqual(sms_otp.source_status(), {"source": "macbookpro", "ready": True})
+            os.environ["NAVER_VPN_SMS_HOST"] = "studio"
+            self.assertEqual(sms_otp.source_status(), {"source": "studio", "ready": False})
+        with mock.patch.object(sms_otp.subprocess, "run", side_effect=OSError("no hc")):
+            self.assertEqual(sms_otp.source_status()["ready"], False)
+        sms_otp.SMS_HOST_FILE.unlink()
+        os.environ.pop("NAVER_VPN_SMS_HOST")
+        self.assertEqual(sms_otp.source_status(), {"source": "local"})
 
 
 if __name__ == "__main__":

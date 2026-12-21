@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import naver_vpn as vpn
+import sms_otp
 
 
 PROFILES = {"dev": "vpn2361", "audit": "vpn2203"}
@@ -518,6 +519,7 @@ def status() -> int:
             private = (stat.S_ISREG(metadata.st_mode) and metadata.st_uid == os.getuid()
                        and not stat.S_IMODE(metadata.st_mode) & 0o077)
         report["credentials"][environment] = {"present": present, "private": private}
+    report["sms"] = sms_otp.source_status()
     print(json.dumps(report, ensure_ascii=False))
     return int(failed)
 
