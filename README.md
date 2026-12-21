@@ -87,6 +87,16 @@ For the dev/audit wrapper (`scripts/vpn.py`): with iPhone Text Message Forwardin
 - You can still type the OTP and press Enter while it waits. Without Full Disk Access, or when no SMS arrives, it asks for the OTP as before.
 - Full Disk Access applies to everything run in Terminal, not only this wrapper.
 
+When the SMS arrives on a different Mac than the one that connects, read it there through Herdr. Write that Mac's Herdr machine name (as `hc ls --all` shows it) to `~/.config/naver-cloud-vpn/sms-host`, or set `NAVER_VPN_SMS_HOST`:
+
+```bash
+echo macbookpro > ~/.config/naver-cloud-vpn/sms-host
+```
+
+- The wrapper runs a read-only `sqlite3` query on that Mac with `hc exec`, so that Mac needs Full Disk Access for Herdr Core instead of this Mac's Terminal.
+- `vpn --status` adds `"sms": {"source": "<machine>", "ready": true|false}`. `ready` is false when Herdr does not list that Mac as connected. Without the setting it shows `{"source": "local"}`.
+- If that Mac does not answer within 10 seconds, autofill stops for this wait and you type the OTP.
+
 ## Optional: Touch ID for sudo
 
 macOS keeps `/etc/pam.d/sudo_local` across system updates. On a Mac with a Touch ID sensor (a MacBook, or a Mac mini/Studio with a Magic Keyboard with Touch ID and an enrolled finger), you can approve the sudo step with Touch ID instead of typing the Mac password. Run once in Terminal:

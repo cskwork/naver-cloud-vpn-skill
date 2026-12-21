@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Read the OTP SMS on another Mac through Herdr (`hc exec`) when `~/.config/naver-cloud-vpn/sms-host` or `NAVER_VPN_SMS_HOST` names that Mac. `vpn --status` reports `sms.source` and, for another Mac, `sms.ready`. A quick failure is retried each second; a timeout stops autofill for that wait.
+
 ## 0.3.3 — 2026-12-17
 
 - `dev.command` and `audit.command` close their Terminal window after a verified daemon connection, like the menu bar app. After an error the message stays up to 2 minutes, then the window closes.
